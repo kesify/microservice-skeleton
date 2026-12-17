@@ -1,0 +1,113 @@
+name: PR Checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  style:
+    name: Style (PHP syntax + composer validate)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_sqlite, sqlite3, pdo_mysql, bcmath, gd, zip, redis
+          coverage: none
+          tools: composer
+      - name: Validate composer.json
+        run: composer validate --no-check-publish
+      - name: PHP syntax check
+        run: find src -name '*.php' -print0 | xargs -0 -n1 php -l
+
+  security:
+    name: Security (Composer audit diff)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_sqlite, sqlite3, pdo_mysql, bcmath, gd, zip, redis
+          coverage: none
+          tools: composer
+      - name: Check for newly introduced Composer advisories
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "${BASE_REF}:refs/remotes/origin/${BASE_REF}" || true
+          BASE="origin/${BASE_REF}"
+          composer audit --locked --format=json > /tmp/audit-current.json 2>/dev/null || true
+          mkdir -p /tmp/base-audit
+          cp composer.json /tmp/base-audit/composer.json
+          git show "${BASE}:composer.lock" > /tmp/base-audit/composer.lock
+          (cd /tmp/base-audit && composer audit --locked --format=json > /tmp/audit-base.json 2>/dev/null || true)
+          php -r '
+            function advisoryIds(string $file): array {
+              $data = json_decode(file_get_contents($file), true);
+              $ids = [];
+              foreach (($data["advisories"] ?? []) as $pkg => $list) {
+                foreach ($list as $advisory) {
+                  $id = $advisory["advisoryId"] ?? $advisory["cve"] ?? ($pkg . ":" . ($advisory["title"] ?? ""));
+                  $ids[$pkg][$id] = $advisory["title"] ?? $id;
+                }
+              }
+              return $ids;
+            }
+            $current = advisoryIds("/tmp/audit-current.json");
+            $base = advisoryIds("/tmp/audit-base.json");
+            $new = [];
+            foreach ($current as $pkg => $list) {
+              foreach ($list as $id => $title) {
+                if (!isset($base[$pkg][$id])) $new[] = "$pkg: $title";
+              }
+            }
+            $baseCount = array_sum(array_map("count", $base));
+            $currentCount = array_sum(array_map("count", $current));
+            echo "Base advisories: {$baseCount} | Current advisories: {$currentCount}\n";
+            if ($new) {
+              echo "NEW advisories introduced by this PR:\n - " . implode("\n - ", $new) . "\n";
+              exit(1);
+            }
+            echo "No new Composer advisories introduced by this PR.\n";
+          '
+        env:
+          BASE_REF: ${{ github.base_ref || 'master' }}
+
+  tests:
+    name: Tests (package smoke tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, intl, pdo_sqlite, sqlite3, pdo_mysql, bcmath, gd, zip, redis
+          coverage: none
+          tools: composer
+      - name: Install dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Run smoke tests
+        run: |
+          php -r '
+            require "vendor/autoload.php";
+            $k = new Kesify\MicroserviceSkeleton\Services\KeyService;
+            assert(strlen($k->generateName(16)) === 16);
+            assert(ctype_digit($k->createAlphanumericCode(6)));
+            assert(Kesify\MicroserviceSkeleton\Support\GatewaySigner::canonical(["b" => 2, "a" => 1]) === "a=1\nb=2");
+            $org = Kesify\MicroserviceSkeleton\Models\Organization::fromMeta(["id" => "o1", "name" => "N", "database" => "db"]);
+            assert($org->database === "db");
+            $job = new Kesify\MicroserviceSkeleton\Jobs\RunMicroserviceInstallMigrations("org-1");
+            assert($job->uniqueId() === "microservice-install:org-1");
+            echo "smoke ok\n";
+          '
