@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Redis;
 use Kesify\MicroserviceSkeleton\Models\Organization;
 use Kesify\MicroserviceSkeleton\Models\OrganizationUser;
-use Illuminate\Http\Request;
+use Kesify\MicroserviceSkeleton\Support\AccessToken;
 
 class OrganizationService
 {
@@ -22,48 +22,63 @@ class OrganizationService
             return null;
         }
 
-        return Organization::query()->find($id);
+        return Organization::query()
+            ->with('databaseRecord:id,organization_id,db_name')
+            ->find($id);
     }
-
 
     public function setOrganizationDatabase(string $db): ?true
     {
-        if($db){
-            Config::set(['database.connections.organization.database' => $db]);
-            DB::purge('organization'); // Purges the current connection
-            DB::reconnect('organization'); // Reconnects using the modified config
-            DB::connection('organization')->setPdo(null);
-            DB::setDatabaseName($db);
+        if ($db) {
+            Config::set('database.connections.organization.database', $db);
+            DB::purge('organization');
+
             return true;
         }
+
         return null;
     }
 
     public function migrateAllOrganizations(): void
     {
-        $organizations = Organization::all();
-        foreach($organizations as $organization){
-            $this->migrateOrganizationByDatabase($organization['database']);
+        foreach ($this->organizationDatabases() as $organization) {
+            $this->migrateOrganizationByDatabase($organization->database);
         }
     }
 
     public function seedAllOrganizations(): void
     {
-        $organizations = Organization::all();
-        foreach($organizations as $organization){
-            $this->seedOrganizationByDatabase($organization['database']);
+        foreach ($this->organizationDatabases() as $organization) {
+            $this->seedOrganizationByDatabase($organization->database);
+        }
+    }
+
+    /**
+     * Iterate organizations lazily with the database relation eager loaded.
+     */
+    private function organizationDatabases(): \Generator
+    {
+        $organizations = Organization::query()
+            ->with('databaseRecord:id,organization_id,db_name')
+            ->select(['id'])
+            ->cursor();
+
+        foreach ($organizations as $organization) {
+            if ($organization->database) {
+                yield $organization;
+            }
         }
     }
 
     public function migrateOrganizationByOrganizationId(string $organizationId): ?int
     {
-        if($organizationId){
+        if ($organizationId) {
             $organization = $this->getOrganization($organizationId);
-            $this->setOrganizationDatabase($organization['database']);
-            return Artisan::call('migrate',[
-                '--path'=>'/database/migrations/organization',
-                '--database'=>'organization',
-            ]);
+            if (!$organization || !$organization->database) {
+                return null;
+            }
+
+            return $this->migrateOrganizationByDatabase($organization->database);
         }
 
         return null;
@@ -71,36 +86,42 @@ class OrganizationService
 
     public function migrateOrganizationByDatabase(string $database): ?int
     {
-        if($database){
+        if ($database) {
             $this->setOrganizationDatabase($database);
-            return Artisan::call('migrate',[
-                '--path'=>'/database/migrations/organization',
-                '--database'=>'organization',
+
+            return Artisan::call('migrate', [
+                '--path' => '/database/migrations/organization',
+                '--database' => 'organization',
             ]);
         }
+
         return null;
     }
 
     public function seedOrganizationByOrganizationId(string $organizationId): ?int
     {
-        if($organizationId && class_exists('Database\Seeders\OrganizationDatabaseSeeder')){
+        if ($organizationId && class_exists('Database\Seeders\OrganizationDatabaseSeeder')) {
             $organization = $this->getOrganization($organizationId);
-            $this->setOrganizationDatabase($organization['database']);
-            return Artisan::call('db:seed',[
-                '--class'=>'Database\Seeders\OrganizationDatabaseSeeder',
-            ]);
+            if (!$organization || !$organization->database) {
+                return null;
+            }
+
+            return $this->seedOrganizationByDatabase($organization->database);
         }
+
         return null;
     }
 
     public function seedOrganizationByDatabase(string $database): ?int
     {
-        if($database && class_exists('Database\Seeders\OrganizationDatabaseSeeder')){
+        if ($database && class_exists('Database\Seeders\OrganizationDatabaseSeeder')) {
             $this->setOrganizationDatabase($database);
-            return Artisan::call('db:seed',[
-                '--class'=>'Database\Seeders\OrganizationDatabaseSeeder',
+
+            return Artisan::call('db:seed', [
+                '--class' => 'Database\Seeders\OrganizationDatabaseSeeder',
             ]);
         }
+
         return null;
     }
 
@@ -109,46 +130,67 @@ class OrganizationService
         $token = Config::get('session.token');
         $organization = $this->getOrganization($organizationId);
 
-        if($token && $organization){
-            $key = "at_{$token}_organization";
-            $value = json_decode(Redis::get($key),true);
-            $organizationUser = OrganizationUser::where(['organization_id'=>$organizationId,'user_id'=>$value['user_id']])->first();
-            $ttl = Redis::ttl($key);
-            Redis::set($key,json_encode($organizationUser),'EX',$ttl);
-
-            return [
-                'organization' => $organization,
-                'ttl' => $ttl,
-            ];
+        if (!$token || !$organization) {
+            return null;
         }
 
-        return null;
+        $key = 'at:' . AccessToken::hash($token);
+        $raw = Redis::get($key);
+        $ctx = $raw ? (json_decode($raw, true) ?: []) : [];
+
+        $organizationUser = OrganizationUser::where([
+            'organization_id' => $organizationId,
+            'user_id' => $ctx['user_id'] ?? null,
+        ])->first();
+
+        if (!$organizationUser) {
+            return null;
+        }
+
+        $ttl = (int) Redis::ttl($key);
+        if ($ttl <= 0) {
+            $ttl = 3600;
+        }
+
+        $payload = [
+            'organization_id' => $organization->id,
+            'user_id' => $organizationUser->user_id,
+        ];
+
+        Redis::setex($key, $ttl, json_encode($payload));
+
+        return [
+            'organization' => $organization,
+            'ttl' => $ttl,
+        ];
     }
 
     public function resolveOrganizationMeta(string $organizationId): ?array
     {
-        return Cache::remember("org:meta:{$organizationId}", 300, function () use ($organizationId) {
+        $meta = Cache::remember("org:meta:{$organizationId}", 300, function () use ($organizationId) {
             $org = Organization::query()
-                ->select(['id','name'])
+                ->select(['id', 'name'])
                 ->with(['databaseRecord:id,organization_id,db_name'])
                 ->whereKey($organizationId)
                 ->first();
 
             if (!$org) {
-                return null;
+                return false;
             }
 
-            $dbName = $org->databaseRecord?->db_name ?? $org->database;
+            $dbName = $org->databaseRecord?->db_name ?? $org->getRawOriginal('database');
 
             if (!$dbName) {
-                return null;
+                return false;
             }
 
             return [
-                'id'       => (string) $org->id,
-                'name'     => (string) $org->name,
+                'id' => (string) $org->id,
+                'name' => (string) $org->name,
                 'database' => (string) $dbName,
             ];
         });
+
+        return $meta === false ? null : $meta;
     }
 }

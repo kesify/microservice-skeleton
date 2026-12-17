@@ -14,7 +14,6 @@ class Microservice extends Model
     protected $table = 'microservices';
 
     protected $fillable = [
-        'id',
         'name',
         'host',
         'ssl',

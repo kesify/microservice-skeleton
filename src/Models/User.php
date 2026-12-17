@@ -29,7 +29,6 @@ class User extends Model
         'gender',
         'status',
         'active',
-        'gender',
         'avatar_id',
         'email_verified_at',
         'deleted',
@@ -59,11 +58,13 @@ class User extends Model
 
     protected $appends = ['avatar'];
 
+    public function avatarFile(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(FileStorage::class, 'avatar_id', 'id')->where('active', true);
+    }
+
     public function getAvatarAttribute()
     {
-        $file = $this->hasOne(FileStorage::class, 'id', 'avatar_id')->where('active',true)->first() ?? null;
-        $url = $file ?$file->url:null;
-
-        return $url ?? null;
+        return $this->avatarFile?->url;
     }
 }

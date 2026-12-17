@@ -7,21 +7,15 @@ use Illuminate\Support\Facades\File;
 
 class AddEnvVariables extends Command
 {
-    /**
-     * Der Name und die Beschreibung des Commands.
-     *
-     * @var string
-     */
     protected $signature = 'ms:add-env';
 
     protected $description = 'Add required environment variables to the .env file';
 
     public function handle(): void
     {
-        $envPath = dirname(__DIR__, 6) . '/.env';
-        $envExamplePath = dirname(__DIR__, 6) . '/.env.example';
+        $envPath = $this->laravel->environmentFilePath();
+        $envExamplePath = $this->laravel->basePath('.env.example');
 
-        // Definiere die Variablen, die hinzugefügt werden sollen
         $variables = [
             'ORGANIZATION_DB_HOST' => 'db',
             'ORGANIZATION_DB_PORT' => '3306',
@@ -32,35 +26,38 @@ class AddEnvVariables extends Command
             'AWS_BUCKET_PUBLIC' => '',
         ];
 
-        // Füge die Variablen zur .env hinzu
-        if(file_exists($envExamplePath)){
-            foreach ($variables as $key => $value) {
-                $this->addToEnvFile($key, $value, $envPath);
-            }
+        if ($this->addVariablesToFile($envPath, $variables)) {
             $this->info('Environment variables have been added to .env.');
-        }else{
-           $this->error('.env file does not exist.');
+        } else {
+            $this->error('.env file does not exist.');
         }
 
-        // Optional: Füge die Variablen zur .env.example hinzu
-        if(file_exists($envExamplePath)){
-            foreach ($variables as $key => $value) {
-                $this->addToEnvFile($key, $value, $envExamplePath);
-            }
+        if ($this->addVariablesToFile($envExamplePath, $variables)) {
             $this->info('Environment variables have been added to .env.example.');
-        }else{
-            $this->warn('.env-example file does not exist.');
+        } else {
+            $this->warn('.env.example file does not exist.');
         }
     }
 
-    private function addToEnvFile($key, $value, $path): void
+    private function addVariablesToFile(string $path, array $variables): bool
     {
-        if (File::exists($path)) {
-            $envContent = File::get($path);
+        if (!File::exists($path)) {
+            return false;
+        }
 
-            if (!str_contains($envContent, "$key=")) {
-                File::append($path, "\n$key=$value");
+        $content = File::get($path);
+        $append = '';
+
+        foreach ($variables as $key => $value) {
+            if (!preg_match('/^' . preg_quote($key, '/') . '=/m', $content)) {
+                $append .= "\n{$key}={$value}";
             }
         }
+
+        if ($append !== '') {
+            File::append($path, $append);
+        }
+
+        return true;
     }
 }

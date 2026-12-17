@@ -17,12 +17,11 @@ class SeedOrganization extends Command
 
     protected $description = 'Seed database for a specific organization or database';
 
-    public function handle(): void
+    public function handle(OrganizationService $organizationService): void
     {
         $organizationId = $this->option('organizationId');
         $databaseName = $this->option('database');
         $seederClass = $this->option('class');
-        $organizationService = new OrganizationService();
 
         if ($databaseName) {
             $this->seedDatabase($databaseName, $organizationService, $seederClass);
@@ -31,36 +30,23 @@ class SeedOrganization extends Command
         }
     }
 
-    /**
-     * Seed a specific database.
-     *
-     * @param string $databaseName
-     * @param OrganizationService $organizationService
-     * @param string $seederClass The seeder class to use
-     */
     protected function seedDatabase(string $databaseName, OrganizationService $organizationService, string $seederClass): void
     {
         try {
             $organizationService->setOrganizationDatabase($databaseName);
             Artisan::call('db:seed', [
-                '--class' => $seederClass
+                '--class' => $seederClass,
             ]);
             $this->info("Database seeding completed for Database: {$databaseName}.");
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->error("Database seeding failed for Database: {$databaseName}. Error: {$e->getMessage()}");
         }
     }
 
-    /**
-     * Seed databases for one or all organizations.
-     *
-     * @param string|null $organizationId
-     * @param OrganizationService $organizationService
-     * @param string $seederClass The seeder class to use
-     */
     protected function seedOrganizations(?string $organizationId, OrganizationService $organizationService, string $seederClass): void
     {
-        $query = Organization::query();
+        $query = Organization::query()
+            ->with('databaseRecord:id,organization_id,db_name');
 
         if ($organizationId) {
             $query->where('id', $organizationId);
@@ -70,17 +56,28 @@ class SeedOrganization extends Command
 
         foreach ($organizations as $organization) {
             try {
-                $this->info('Seeding database for Organization ID: ' . $organization->id . ' Database: ' . $organization->database);
-                $organizationService->setOrganizationDatabase($organization->database);
-                Redis::set("organization_seed_data", json_encode(['organization_id'=>$organization->id]));
+                $database = $organization->database;
+                if (!$database) {
+                    $this->error("Seeding skipped for Organization ID: {$organization->id}. No database configured.");
+                    continue;
+                }
+
+                $this->info('Seeding database for Organization ID: ' . $organization->id . ' Database: ' . $database);
+                $organizationService->setOrganizationDatabase($database);
+                Redis::setex('organization_seed_data', 3600, json_encode(['organization_id' => $organization->id]));
                 Artisan::call('db:seed', [
-                    '--class' => $seederClass
+                    '--class' => $seederClass,
                 ]);
-                Redis::del("organization_seed_data");
                 $this->info("Database seeding completed for Organization ID: {$organization->id}.");
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $this->error("Database seeding failed for Organization ID: {$organization->id}. Error: {$e->getMessage()}");
                 continue;
+            } finally {
+                try {
+                    Redis::del('organization_seed_data');
+                } catch (\Throwable $e) {
+                    report($e);
+                }
             }
         }
 

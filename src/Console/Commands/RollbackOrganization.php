@@ -16,58 +16,55 @@ class RollbackOrganization extends Command
 
     protected $description = 'Rollback migrations for a specific organization or database';
 
-    public function handle()
+    public function handle(OrganizationService $organizationService): void
     {
         $organizationId = $this->option('organizationId');
         $databaseName = $this->option('database');
         $batch = $this->option('batch');
-        $organizationService = new OrganizationService();
 
         if ($databaseName) {
-            $this->rollbackDatabase($databaseName, $organizationService,$batch);
+            $this->rollbackDatabase($databaseName, $organizationService, $batch);
         } else {
-            $this->rollbackOrganizations($organizationId, $organizationService,$batch);
+            $this->rollbackOrganizations($organizationId, $organizationService, $batch);
         }
     }
 
-    protected function rollbackDatabase($databaseName, $organizationService, $batch): void
+    protected function rollbackDatabase($databaseName, OrganizationService $organizationService, $batch): void
     {
         try {
             $organizationService->setOrganizationDatabase($databaseName);
-            $path = '/database/migrations/organization';
-            $options = ['--path' => $path,'--database' => 'organization'];
-            if (!is_null($batch)) {
-                $options['--step'] = $batch;
-            }
+            $options = $this->buildOptions($batch);
             Artisan::call('migrate:rollback', $options);
             $this->info("Migration rollback completed for Database: {$databaseName}.");
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->error("Migration rollback failed for Database: {$databaseName}. Check the logs for details.");
         }
     }
 
-    protected function rollbackOrganizations($organizationId, $organizationService, $batch): void
+    protected function rollbackOrganizations($organizationId, OrganizationService $organizationService, $batch): void
     {
-        $query = Organization::query();
+        $query = Organization::query()
+            ->with('databaseRecord:id,organization_id,db_name');
 
         if ($organizationId) {
             $query->where('id', $organizationId);
         }
 
         $organizations = $query->get();
-        $path = '/database/migrations/organization';
 
         foreach ($organizations as $organization) {
             try {
-                $this->info('Rolling back migrations for Organization ID: ' . $organization->id . ' Database: ' . $organization->database);
-                $organizationService->setOrganizationDatabase($organization->database);
-                $options = ['--path' => $path,'--database' => 'organization'];
-                if (!is_null($batch)) {
-                    $options['--step'] = $batch;
+                $database = $organization->database;
+                if (!$database) {
+                    $this->error("Rollback skipped for Organization ID: {$organization->id}. No database configured.");
+                    continue;
                 }
-                Artisan::call('migrate:rollback', $options);
+
+                $this->info('Rolling back migrations for Organization ID: ' . $organization->id . ' Database: ' . $database);
+                $organizationService->setOrganizationDatabase($database);
+                Artisan::call('migrate:rollback', $this->buildOptions($batch));
                 $this->info("Migration rollback completed for Organization ID: {$organization->id}.");
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
                 $this->error("Migration rollback failed for Organization ID: {$organization->id}. Check the logs for details.");
                 continue;
             }
@@ -76,5 +73,16 @@ class RollbackOrganization extends Command
         if ($organizations->isEmpty()) {
             $this->info('No matching organizations found for rollback.');
         }
+    }
+
+    private function buildOptions($batch): array
+    {
+        $options = ['--path' => '/database/migrations/organization', '--database' => 'organization'];
+
+        if (!is_null($batch)) {
+            $options['--step'] = $batch;
+        }
+
+        return $options;
     }
 }

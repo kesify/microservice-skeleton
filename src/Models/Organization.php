@@ -2,7 +2,6 @@
 
 namespace Kesify\MicroserviceSkeleton\Models;
 
-use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
@@ -21,12 +20,11 @@ class Organization extends Model
         'locale','language','active','public','deleted','logo_light_id','logo_dark_id',
     ];
 
-    protected $hidden  = ['is_user_in_organization'];
-    protected $appends = ['database','addresses','is_user_in_organization'];
+    protected $hidden = ['is_user_in_organization'];
+    protected $appends = ['database', 'addresses'];
 
     /* ---------- Relationen (fix) ---------- */
 
-    // <-- NEU: klar benannte Relation, damit sie nicht mit dem Accessor 'database' kollidiert
     public function databaseRecord(): \Illuminate\Database\Eloquent\Relations\HasOne
     {
         return $this->hasOne(OrganizationDatabase::class, 'organization_id', 'id');
@@ -52,44 +50,67 @@ class Organization extends Model
         return $this->belongsTo(FileStorage::class, 'logo_light_id');
     }
 
+    /**
+     * Build a lightweight Organization model from cached metadata (no DB queries).
+     */
+    public static function fromMeta(array $meta): static
+    {
+        return (new static())->forceFill([
+            'id' => $meta['id'],
+            'name' => $meta['name'],
+            'database' => $meta['database'],
+        ]);
+    }
+
     /* ---------- Accessors ---------- */
 
     public function getIsUserInOrganizationAttribute()
     {
         $user = Auth::user();
-        if (!$user) return false;
+        if (!$user) {
+            return false;
+        }
 
         return Cache::remember(
             'is_user_in_organization:' . $this->id . ':' . $user->id,
-            Carbon::now()->addMinutes(10),
+            now()->addMinutes(10),
             fn () => OrganizationUser::where([
                 'organization_id' => $this->id,
-                'user_id'         => $user->id,
-                'active'          => 1,
+                'user_id' => $user->id,
+                'active' => 1,
             ])->exists()
         );
     }
 
     public function getDatabaseAttribute(): ?string
     {
+        if (!empty($this->attributes['database'])) {
+            return $this->attributes['database'];
+        }
+
         if ($this->relationLoaded('databaseRecord')) {
             return $this->getRelation('databaseRecord')?->db_name;
         }
+
         return $this->databaseRecord()->value('db_name');
     }
 
     public function getAddressesAttribute()
     {
-        return $this->addresses()->get()->makeHidden(['organization_id']);
+        $addresses = $this->relationLoaded('addresses')
+            ? $this->getRelation('addresses')
+            : $this->addresses()->get();
+
+        return $addresses->makeHidden(['organization_id']);
     }
 
     public function getLogoDarkAttribute()
     {
-        return $this->fileStorageDark ? $this->fileStorageDark->url : null;
+        return $this->fileStorageDark?->url;
     }
 
     public function getLogoLightAttribute()
     {
-        return $this->fileStorageLight ? $this->fileStorageLight->url : null;
+        return $this->fileStorageLight?->url;
     }
 }

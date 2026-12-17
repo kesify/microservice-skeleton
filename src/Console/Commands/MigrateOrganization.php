@@ -18,16 +18,12 @@ class MigrateOrganization extends Command
 
     protected $description = 'Run or rollback migrations for specific organizations or all organizations if no options are provided.';
 
-    /**
-     * Execute the console command.
-     */
-    public function handle(): void
+    public function handle(OrganizationService $organizationService): void
     {
         $organizationId = $this->option('organizationId');
         $databaseName = $this->option('database');
-        $isRollback = $this->option('rollback');
-        $showOutput = $this->option('with-output');
-        $organizationService = new OrganizationService();
+        $isRollback = (bool) $this->option('rollback');
+        $showOutput = (bool) $this->option('with-output');
 
         if ($databaseName) {
             $this->processDatabase($databaseName, $organizationService, $isRollback, $showOutput);
@@ -41,14 +37,15 @@ class MigrateOrganization extends Command
         try {
             $organizationService->setOrganizationDatabase($databaseName);
             $this->runMigrationCommand($databaseName, $isRollback, null, $showOutput);
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             $this->error("Operation failed for Database: {$databaseName}. Error: " . $e->getMessage());
         }
     }
 
     private function processOrganizations(?string $organizationId, OrganizationService $organizationService, bool $isRollback, bool $showOutput): void
     {
-        $query = Organization::query();
+        $query = Organization::query()
+            ->with('databaseRecord:id,organization_id,db_name');
 
         if ($organizationId) {
             $query->where('id', $organizationId);
@@ -63,9 +60,15 @@ class MigrateOrganization extends Command
 
         foreach ($organizations as $organization) {
             try {
-                $organizationService->setOrganizationDatabase($organization->database);
-                $this->runMigrationCommand($organization->database, $isRollback, $organization->id, $showOutput);
-            } catch (\Exception $e) {
+                $database = $organization->database;
+                if (!$database) {
+                    $this->error("Operation skipped for Organization ID: {$organization->id}. No database configured.");
+                    continue;
+                }
+
+                $organizationService->setOrganizationDatabase($database);
+                $this->runMigrationCommand($database, $isRollback, $organization->id, $showOutput);
+            } catch (\Throwable $e) {
                 $this->error("Operation failed for Organization ID: {$organization->id}. Error: " . $e->getMessage());
             }
         }
@@ -86,9 +89,7 @@ class MigrateOrganization extends Command
             $this->line("Artisan Output:\n" . $output);
         }
 
-        $message = $isRollback
-            ? "Rollback completed"
-            : "Migration completed";
+        $message = $isRollback ? 'Rollback completed' : 'Migration completed';
 
         if ($organizationId) {
             $this->info("{$message} for Organization ID: {$organizationId} (Database: {$databaseName}).");
@@ -96,6 +97,6 @@ class MigrateOrganization extends Command
             $this->info("{$message} for Database: {$databaseName}.");
         }
 
-        Log::channel('emergency')->info("Output for {$databaseName}:\n" . $output);
+        Log::info("Output for {$databaseName}:\n" . $output);
     }
 }

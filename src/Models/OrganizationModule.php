@@ -24,13 +24,10 @@ class OrganizationModule extends Model
         'deactivated_at',
     ];
 
-    protected $dates = [
-        'activated_at',
-        'deactivated_at',
-    ];
-
     protected $casts = [
-        'status' => OrganizationModuleStatus::class
+        'status' => OrganizationModuleStatus::class,
+        'activated_at' => 'datetime',
+        'deactivated_at' => 'datetime',
     ];
 
     public function module()

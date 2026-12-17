@@ -8,6 +8,8 @@ use Illuminate\Support\Facades\Config;
 
 class LanguageMiddleware
 {
+    private const AVAILABLE_LOCALES = ['en', 'de', 'tr'];
+
     /**
      * Handle an incoming request.
      *
@@ -18,11 +20,9 @@ class LanguageMiddleware
     public function handle($request, Closure $next)
     {
         $localeHeader = $request->header('Accept-Language', 'en');
-
         $locale = substr($localeHeader, 0, 2);
 
-        $availableLocales = ['en', 'de', 'tr'];
-        if (! in_array($locale, $availableLocales)) {
+        if (!in_array($locale, self::AVAILABLE_LOCALES, true)) {
             $locale = Config::get('app.fallback_locale');
         }
 

@@ -6,9 +6,14 @@ class GatewaySigner
 {
     public static function canonical(array $parts): string
     {
-        // stabil sortieren: key=value\n
         ksort($parts);
-        return implode("\n", array_map(fn($k)=>$k.'='.$parts[$k], array_keys($parts)));
+
+        $lines = [];
+        foreach ($parts as $key => $value) {
+            $lines[] = $key . '=' . $value;
+        }
+
+        return implode("\n", $lines);
     }
 
     public static function sign(string $payload, string $secret): string

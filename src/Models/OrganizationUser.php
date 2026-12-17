@@ -37,21 +37,21 @@ class OrganizationUser extends Model
 
     public function getNameAttribute()
     {
-        return $this->organization()->first()->name; // Assuming the relationship is defined properly in the user() method.
+        return $this->organization?->name;
     }
 
     public function getLogoDarkAttribute()
     {
-        return $this->organization()->first()->logo_dark; // Assuming the relationship is defined properly in the user() method.
+        return $this->organization?->logo_dark;
     }
 
     public function getLogoLightAttribute()
     {
-        return $this->organization()->first()->logo_light; // Assuming the relationship is defined properly in the user() method.
+        return $this->organization?->logo_light;
     }
 
     public function getDatabaseAttribute()
     {
-        return $this->organizationDatabase()->first()->db_name; // Assuming the relationship is defined properly in the user() method.
+        return $this->organizationDatabase?->db_name;
     }
 }

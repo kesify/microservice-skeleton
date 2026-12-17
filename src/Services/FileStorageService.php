@@ -14,13 +14,10 @@ use Symfony\Component\HttpFoundation\File\Exception\FormSizeFileException;
 
 class FileStorageService
 {
-
     /**
-     *  Store a file and return its metadata and URL.
+     * Store a file and return its metadata and URL.
+     *
      * @param array|string|UploadedFile $file
-     * @param $configuration
-     * @param array $externFillables
-     * @return array|null
      */
     public function store(array|string|UploadedFile $file, ?string $configurationName = 'default', array $externFillables = []): array
     {
@@ -79,10 +76,11 @@ class FileStorageService
         }
 
         $fileMetaData = $this->getFileMetadata($fileId, $configuration);
+        if (!$fileMetaData) {
+            return null;
+        }
 
-        $disk = Storage::disk($fileMetaData->disk);
-        $fileContent = $disk->get($fileMetaData->path);
-        $mimeType = $disk->mimeType($fileMetaData->path);
+        $fileContent = Storage::disk($fileMetaData->disk)->get($fileMetaData->path);
 
         return [
             'meta_data' => $fileMetaData,
@@ -99,14 +97,16 @@ class FileStorageService
 
         $connection = $configuration['connection'] ?? config('database.default');
 
-        $fileMetaData = FileStorage::on($connection)->where('filename',$fileName)->where('configuration',$configurationName)->first();
-        return $fileMetaData;
+        return FileStorage::on($connection)
+            ->where('filename', $fileName)
+            ->where('configuration', $configurationName)
+            ->first();
     }
 
     /**
      * @throws \Exception
      */
-    public function move($fileId,$fromConfigurationName, $toConfigurationName = 'default', $externFillables = []): ?array
+    public function move($fileId, $fromConfigurationName, $toConfigurationName = 'default', $externFillables = []): ?array
     {
         $fromConfiguration = $this->getUploadConfig($fromConfigurationName);
         $toConfiguration = $this->getUploadConfig($toConfigurationName);
@@ -114,29 +114,41 @@ class FileStorageService
             return null;
         }
 
-        $fileMetaData = ($this->getFileMetadata($fileId,$fromConfiguration))->toArray();
+        $metadata = $this->getFileMetadata($fileId, $fromConfiguration);
+        if (!$metadata) {
+            return null;
+        }
+
+        $fileMetaData = $metadata->toArray();
+        $oldDisk = $metadata->disk;
+        $oldPath = $metadata->path;
+
         $fillables = $this->getFillables(array_merge([
-            'filename'=> $fileMetaData['filename'],
-            'extension'=> $fileMetaData['extension'],
+            'filename' => $fileMetaData['filename'],
+            'extension' => $fileMetaData['extension'],
         ], $externFillables));
         $path = $this->preparePath($toConfiguration['path'], $fillables);
-        $moved = $this->moveFile($fileId, $fromConfiguration,$toConfiguration['disk'],$path);
-        if(!$moved)
+        $moved = $this->moveFile($fileId, $fromConfiguration, $toConfiguration['disk'], $path);
+        if (!$moved) {
             return null;
+        }
 
-        $updateData = [
-            'path'=>$path,
-        ];
-        $metaData = $this->updateFileMetadata($fileId,$updateData,$toConfiguration);
+        $metaData = $this->updateFileMetadata($fileId, ['path' => $path], $toConfiguration);
+
+        if ($oldDisk !== $toConfiguration['disk'] || $oldPath !== $path) {
+            try {
+                $this->deleteFile($oldPath, $oldDisk);
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
+
         $url = Storage::disk($toConfiguration['disk'])->url($path);
 
-        $returnData = array_merge(
-            $metaData,
-            ['url' => $url]
-        );
+        $returnData = array_merge($metaData, ['url' => $url]);
 
         if (isset($toConfiguration['afterUpload']) && is_callable($toConfiguration['afterUpload'])) {
-            call_user_func($toConfiguration['afterUpload'], array_merge(['upload' => $returnData],['fileData' => $metaData]));
+            call_user_func($toConfiguration['afterUpload'], array_merge(['upload' => $returnData], ['fileData' => $metaData]));
         }
 
         return $returnData;
@@ -146,7 +158,7 @@ class FileStorageService
     {
         $size = $file->getSize();
         if (isset($config['maxSize']) && $size > $config['maxSize']) {
-            throw new FormSizeFileException("File size too big", Response::HTTP_BAD_REQUEST);
+            throw new FormSizeFileException('File size too big', Response::HTTP_BAD_REQUEST);
         }
         return true;
     }
@@ -157,16 +169,16 @@ class FileStorageService
         $extension = $externFillables['extension'] ?? '';
         $user_id = Auth::id();
         $organization = App::bound('organization') ? App::get('organization') : null;
-        $generatedFileName = new KeyService()->generateName(16);
+        $generatedFileName = app(KeyService::class)->generateName(16);
 
         $array = [
             'filename' => $filename,
             'extension' => $extension,
             'user_id' => $user_id,
-            'generated_filename' => $generatedFileName
+            'generated_filename' => $generatedFileName,
         ];
 
-        if($organization){
+        if ($organization) {
             $array['organization_id'] = $organization->id;
             $array['organization_name'] = $organization->name;
         }
@@ -174,12 +186,17 @@ class FileStorageService
         return array_merge($array, $externFillables);
     }
 
-    private function storeFile($file, $path, $disk): bool
+    private function storeFile(UploadedFile $file, string $path, string $disk): bool
     {
         try {
-            return Storage::disk($disk)->put($path, file_get_contents($file));
-        }catch (\Exception $e){
-            throw new \Exception($e->getMessage(), $e->getCode(), $e);
+            $directory = dirname($path);
+            $directory = $directory === '.' ? '' : $directory;
+
+            $stored = $file->storeAs($directory, basename($path), $disk);
+
+            return $stored !== false;
+        } catch (\Throwable $e) {
+            throw new \Exception($e->getMessage(), (int) $e->getCode(), $e);
         }
     }
 
@@ -187,9 +204,8 @@ class FileStorageService
     {
         try {
             Storage::disk($disk)->delete($path);
-            return;
-        }catch (\Exception $e){
-            throw new \Exception($e->getMessage(), $e->getCode(), $e);
+        } catch (\Throwable $e) {
+            throw new \Exception($e->getMessage(), (int) $e->getCode(), $e);
         }
     }
 
@@ -199,15 +215,25 @@ class FileStorageService
     private function moveFile($fileId, $fromConfiguration, $toDisk, $toPath): ?bool
     {
         try {
-            $fileMetaData = $this->getFileMetadata($fileId,$fromConfiguration);
-            if($fileMetaData){
-                $file = Storage::disk($fileMetaData->disk)->get($fileMetaData->path);
-                return $file ? Storage::disk($toDisk)->put($toPath, $file):null;
+            $fileMetaData = $this->getFileMetadata($fileId, $fromConfiguration);
+            if (!$fileMetaData) {
+                return null;
             }
 
-            return null;
-        }catch (\Exception $e){
-           return throw new \Exception($e->getMessage(), $e->getCode(), $e);
+            $source = Storage::disk($fileMetaData->disk)->readStream($fileMetaData->path);
+            if (!$source) {
+                return null;
+            }
+
+            try {
+                return Storage::disk($toDisk)->writeStream($toPath, $source);
+            } finally {
+                if (is_resource($source)) {
+                    fclose($source);
+                }
+            }
+        } catch (\Throwable $e) {
+            throw new \Exception($e->getMessage(), (int) $e->getCode(), $e);
         }
     }
 
@@ -217,23 +243,28 @@ class FileStorageService
         $query = FileStorage::on($connection);
 
         if ($configuration['deleteRestOnSameConfiguration'] ?? false) {
-            $query->where([
+            $update = $query->where([
                 'configuration' => $configuration['name'],
-                'deleted' => 0
-            ])->update(['deleted' => 1]);
+                'deleted' => 0,
+            ]);
+
+            if (!empty($data['user_id'])) {
+                $update->where('user_id', $data['user_id']);
+            }
+
+            $update->update(['deleted' => 1]);
         }
 
-
         $file = $query->create([
-            'user_id'=>$data['user_id'],
-            'filename'=>$data['filename'],
-            'extension'=>$data['extension'],
+            'user_id' => $data['user_id'],
+            'filename' => $data['filename'],
+            'extension' => $data['extension'],
             'generated_filename' => $data['generated_filename'],
             'size' => $data['size'],
             'disk' => $configuration['disk'],
             'path' => $data['path'],
             'configuration' => $configuration['name'],
-            'active' => isset($configuration['markAsInactive']) && !$configuration['markAsInactive'],
+            'active' => !($configuration['markAsInactive'] ?? false),
         ]);
 
         return ['id' => $file->id, 'path' => $file->path];
@@ -246,16 +277,22 @@ class FileStorageService
         $file = $query->findOrFail($fileId);
 
         if ($configuration['deleteRestOnSameConfiguration'] ?? false) {
-            $query->where([
+            $update = $query->where([
                 'configuration' => $configuration['name'],
-                'deleted' => 0
-            ])->update(['deleted' => 1]);
+                'deleted' => 0,
+            ]);
+
+            if (!empty($file->user_id)) {
+                $update->where('user_id', $file->user_id);
+            }
+
+            $update->update(['deleted' => 1]);
         }
 
-        $data = array_merge($data,[
+        $data = array_merge($data, [
             'disk' => $configuration['disk'],
             'configuration' => $configuration['name'],
-            'active' => !isset($configuration['markAsInactive']) || $configuration['markAsInactive'] === false,
+            'active' => !($configuration['markAsInactive'] ?? false),
         ]);
 
         $file->update($data);
@@ -263,47 +300,40 @@ class FileStorageService
         return ['id' => $file->id, 'path' => $file->path];
     }
 
-    public function getFileMetadata($fileId,$configuration): FileStorage
+    public function getFileMetadata($fileId, $configuration): ?FileStorage
     {
         $connection = $configuration['connection'] ?? config('database.default');
 
         return FileStorage::on($connection)->find($fileId);
     }
 
-
-    /**
-     * @param $type
-     * @return \Illuminate\Config\Repository|\Illuminate\Contracts\Foundation\Application|\Illuminate\Foundation\Application|mixed|null
-     */
     public function getUploadConfig($type = null): mixed
     {
-        if($type){
-            return config('filestorage.type.'.$type);
+        if ($type) {
+            return config('filestorage.type.' . $type);
         }
 
         return $type;
     }
 
-    /**
-     * @param $path
-     * @param array $fillable
-     * @return array|mixed|string|string[]
-     */
     public function preparePath($path, array $fillable): string
     {
-        foreach ($fillable as $key => $value){
-            $path = str_replace('{{'.$key.'}}',$value,$path);
+        foreach ($fillable as $key => $value) {
+            $path = str_replace('{{' . $key . '}}', (string) $value, $path);
         }
+
         return $path;
     }
 
     /**
-     * @param string $fileId
      * @throws \Exception
      */
-    public function softDelete(string $fileId): true
+    public function softDelete(string $fileId, string $configurationName = 'default'): true
     {
-        $fileRecord = FileStorage::find($fileId);
+        $configuration = $this->getUploadConfig($configurationName);
+        $connection = $configuration['connection'] ?? config('database.default');
+
+        $fileRecord = FileStorage::on($connection)->find($fileId);
         if ($fileRecord) {
             $fileRecord->update(['deleted' => 1]);
         }
@@ -312,12 +342,14 @@ class FileStorageService
     }
 
     /**
-     * @param string $fileId
      * @throws \Exception
      */
-    public function delete(string $fileId): true
+    public function delete(string $fileId, string $configurationName = 'default'): true
     {
-        $fileRecord = FileStorage::find($fileId);
+        $configuration = $this->getUploadConfig($configurationName);
+        $connection = $configuration['connection'] ?? config('database.default');
+
+        $fileRecord = FileStorage::on($connection)->find($fileId);
         if ($fileRecord) {
             $this->deleteFile($fileRecord->path, $fileRecord->disk);
             $fileRecord->delete();
@@ -330,7 +362,6 @@ class FileStorageService
      * Prepare the file as an UploadedFile instance.
      *
      * @param UploadedFile|string|array $file
-     * @return UploadedFile|null
      */
     protected function prepareUploadedFile($file): ?UploadedFile
     {
@@ -343,7 +374,8 @@ class FileStorageService
                 $file['path'],
                 $file['name'],
                 $file['mime'] ?? mime_content_type($file['path']),
-                $file['error'] ?? 0
+                $file['error'] ?? 0,
+                true
             );
         }
 
@@ -352,11 +384,11 @@ class FileStorageService
                 $file,
                 basename($file),
                 mime_content_type($file),
-                0
+                0,
+                true
             );
         }
 
         return null;
     }
-
 }

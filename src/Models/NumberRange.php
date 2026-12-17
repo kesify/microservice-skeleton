@@ -23,37 +23,36 @@ class NumberRange extends Model
 
     public function increase(): int
     {
-        $this->number += 1;
-        $this->save();
+        $this->increment('number');
 
-        return $this->number;
+        return (int) $this->number;
     }
 
     public function decrease(): int
     {
-        $this->number -= 1;
-        $this->save();
+        $this->decrement('number');
 
-        return $this->number;
+        return (int) $this->number;
+    }
+
+    private function formatPlaceholders(?string $value): string
+    {
+        $now = now();
+
+        return str_replace(
+            ['{YYYY}', '{MM}'],
+            [$now->format('Y'), $now->format('m')],
+            (string) $value
+        );
     }
 
     public function getFormattedPrefixAttribute(): string
     {
-        $placeholders = [
-            '{YYYY}' => date('Y'), // Current year
-            '{MM}'   => date('m'), // Current month (two digits)
-        ];
-
-        return str_replace(array_keys($placeholders), array_values($placeholders), $this->prefix);
+        return $this->formatPlaceholders($this->prefix);
     }
 
     public function getFormattedSuffixAttribute(): string
     {
-        $placeholders = [
-            '{YYYY}' => date('Y'), // Current year
-            '{MM}'   => date('m'), // Current month (two digits)
-        ];
-
-        return str_replace(array_keys($placeholders), array_values($placeholders), $this->suffix);
+        return $this->formatPlaceholders($this->suffix);
     }
 }

@@ -1,73 +1,35 @@
 <?php
 
 use Illuminate\Container\Container;
+use Kesify\MicroserviceSkeleton\Services\FileStorageService;
+use Kesify\MicroserviceSkeleton\Services\KeyService;
+use Kesify\MicroserviceSkeleton\Services\NumberRangesService;
+use Kesify\MicroserviceSkeleton\Services\OrganizationService;
 
 if (!function_exists('OrganizationService')) {
-    /**
-     * Get the OrganizationService instance from the container.
-     *
-     * @return \Kesify\MicroserviceSkeleton\Services\OrganizationService
-     * @throws \Illuminate\Contracts\Container\BindingResolutionException
-     */
-    function OrganizationService(): mixed
+    function OrganizationService(): OrganizationService
     {
-        try {
-            return Container::getInstance()->make('OrganizationService');
-        } catch (\Illuminate\Contracts\Container\BindingResolutionException $e) {
-            // Optional: Log or handle the exception
-            throw $e;
-        }
+        return Container::getInstance()->make(OrganizationService::class);
     }
 }
 
 if (!function_exists('FileStorageService')) {
-    /**
-     * Get the FileStorageService instance from the container.
-     * @return \Kesify\MicroserviceSkeleton\Services\FileStorageService
-     * @throws \Illuminate\Contracts\Container\BindingResolutionException
-     */
-    function FileStorageService(): mixed
+    function FileStorageService(): FileStorageService
     {
-        try {
-            return Container::getInstance()->make('FileStorageService');
-        } catch (\Illuminate\Contracts\Container\BindingResolutionException $e) {
-            // Optional: Log or handle the exception
-            throw $e;
-        }
+        return Container::getInstance()->make(FileStorageService::class);
     }
 }
 
 if (!function_exists('KeyService')) {
-    /**
-     * Get the KeyService instance from the container.
-     *
-     * @return \Kesify\MicroserviceSkeleton\Services\KeyService
-     * @throws \Illuminate\Contracts\Container\BindingResolutionException
-     */
-    function KeyService(): mixed
+    function KeyService(): KeyService
     {
-        try {
-            return Container::getInstance()->make('KeyService');
-        } catch (\Illuminate\Contracts\Container\BindingResolutionException $e) {
-            // Optional: Log or handle the exception
-            throw $e;
-        }
+        return Container::getInstance()->make(KeyService::class);
     }
 }
 
 if (!function_exists('NumberRangesService')) {
-    /**
-     * Get the NumberRangesService instance from the container.
-     *
-     * @return \Kesify\MicroserviceSkeleton\Services\NumberRangesService
-     * @throws \Illuminate\Contracts\Container\BindingResolutionException
-     */
-    function NumberRangesService(): mixed
+    function NumberRangesService(): NumberRangesService
     {
-        try {
-            return Container::getInstance()->make('NumberRangesService');
-        } catch (\Illuminate\Contracts\Container\BindingResolutionException $e) {
-            throw $e;
-        }
+        return Container::getInstance()->make(NumberRangesService::class);
     }
 }

@@ -16,18 +16,17 @@ class NumberRangesService
         return DB::transaction(function () use ($name) {
             $numberRange = NumberRange::where('name', $name)->lockForUpdate()->first();
 
-            if ($numberRange) {
-                $nextNumber = ($numberRange->formatted_prefix ?? '') .
-                    ($numberRange->number + $numberRange->offset) .
-                    ($numberRange->formatted_suffix ?? '');
-
-                $numberRange->increment('number');
-
-                return $nextNumber;
+            if (!$numberRange) {
+                return null;
             }
 
-            return null;
+            $nextNumber = ($numberRange->formatted_prefix ?? '')
+                . ($numberRange->number + $numberRange->offset)
+                . ($numberRange->formatted_suffix ?? '');
+
+            $numberRange->increment('number');
+
+            return $nextNumber;
         });
     }
 }
-

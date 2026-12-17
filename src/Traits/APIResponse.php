@@ -10,6 +10,7 @@ use Illuminate\Http\Resources\Json\JsonResource;
 use Illuminate\Http\Resources\Json\ResourceCollection;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Facades\Response;
+use Illuminate\Validation\ValidationException;
 
 trait APIResponse{
 
@@ -57,7 +58,7 @@ trait APIResponse{
     public function parseGivenData(array $data = [], int $statusCode = 200, array $headers = []): array
     {
         $responseStructure = [
-            'message' => $data['message'] ?? ($data['success'] ? 'success' : 'failed'),
+            'message' => $data['message'] ?? (($data['success'] ?? false) ? 'success' : 'failed'),
             'result' => $data['result'] ?? null,
         ];
 
@@ -87,7 +88,7 @@ trait APIResponse{
 
         if (isset($data['success']) && $data['success'] === false) {
             $responseStructure['message'] = $responseStructure['message'] ?? 'failed';
-            $responseStructure['error_code'] = !empty($data['error_code']) ? $data['error_code']:'K-0';
+            $responseStructure['error_code'] = !empty($data['error_code']) ? $data['error_code'] : 'K-0';
         }
 
         return ["content" => $responseStructure, "statusCode" => $statusCode, "headers" => $headers];
@@ -112,7 +113,8 @@ trait APIResponse{
         return $this->apiResponse(
             [
                 'success' => true,
-                'result' => $resourceCollection->response()->getData()
+                'result' => $resourceCollection->response()->getData(),
+                'message' => $message,
             ], $statusCode, $headers
         );
     }
@@ -162,7 +164,11 @@ trait APIResponse{
      */
     protected function respondNoContentResource(string $message = 'No Content Found'): JsonResponse
     {
-        return $this->respondWithResource(([]), $message);
+        return $this->apiResponse([
+            'success' => true,
+            'result' => null,
+            'message' => $message,
+        ]);
     }
     /**
      * Respond with no content.
@@ -173,7 +179,11 @@ trait APIResponse{
      */
     protected function respondNoContentResourceCollection(string $message = 'No Content Found'): JsonResponse
     {
-        return $this->respondWithResourceCollection(([]), $message);
+        return $this->apiResponse([
+            'success' => true,
+            'result' => [],
+            'message' => $message,
+        ]);
     }
 
     /**
@@ -198,7 +208,7 @@ trait APIResponse{
      * @param bool|null $error_code
      * @return JsonResponse
      */
-    protected function respondError(?string $message, int $statusCode = 400, ?Exception $exception = null, int $error_code = 1): JsonResponse
+    protected function respondError(?string $message, int $statusCode = 400, ?Exception $exception = null, int|string $error_code = 1): JsonResponse
     {
         return $this->apiResponse(
             [

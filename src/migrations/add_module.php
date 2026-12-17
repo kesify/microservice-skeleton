@@ -17,9 +17,13 @@ return new class extends Migration
 
         $ms = Microservice::where('name', 'here_ms_name')->first();
 
+        if (!$ms) {
+            throw new \RuntimeException('Microservice "here_ms_name" not found. Update the add_module migration before running it.');
+        }
+
         $module = Module::updateOrCreate(
             [
-                'key' => 'vehicle-dealer'
+                'key' => 'here_module_name'
             ],
             [
                 'key' => 'here_module_name',
@@ -45,14 +49,18 @@ return new class extends Migration
             ]
         );
 
+        $imageDarkFile = null;
+        $imageLightFile = null;
+
         try {
             $imageDarkFile = FileStorageService()->store($imageDark, 'module-image');
             $imageLightFile = FileStorageService()->store($imageLight, 'module-image');
-        } catch (\RuntimeException $e) {
-            dd($e->getMessage());
+        } catch (\Throwable $e) {
+            report($e);
+            throw $e;
         }
 
-        if($imageDarkFile && $imageLightFile){
+        if ($imageDarkFile && $imageLightFile) {
             $module->image_light_id = $imageLightFile['id'];
             $module->image_dark_id = $imageDarkFile['id'];
             $module->save();
@@ -64,6 +72,6 @@ return new class extends Migration
      */
     public function down(): void
     {
-       //
+        Module::where('key', 'here_module_name')->delete();
     }
 };

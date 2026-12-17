@@ -38,15 +38,11 @@ class Module extends Model
 
     public function imageDark(): BelongsTo
     {
-        $instance = new FileStorage();
-        $instance->setConnection('main');
-        return $this->belongsTo(get_class($instance), 'image_dark_id');
+        return $this->belongsTo(FileStorage::class, 'image_dark_id');
     }
 
     public function imageLight(): BelongsTo
     {
-        $instance = new FileStorage();
-        $instance->setConnection('main');
-        return $this->belongsTo(get_class($instance), 'image_light_id');
+        return $this->belongsTo(FileStorage::class, 'image_light_id');
     }
 }

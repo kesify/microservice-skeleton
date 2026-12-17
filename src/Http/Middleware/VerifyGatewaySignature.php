@@ -13,83 +13,92 @@ class VerifyGatewaySignature
 
     public function handle(Request $request, Closure $next)
     {
-        $headers    = config('gateway.headers', []);
-        $secret     = (string) config('gateway.hmac_secret', '');
-        $skew       = (int) config('gateway.skew', 60);
+        $headers = config('gateway.headers', []);
+        $secret = (string) config('gateway.hmac_secret', '');
+        $skew = (int) config('gateway.skew', 60);
 
         if ($secret === '') {
             return $this->apiResponse([
-                'success'    => false,
-                'message'    => 'Gateway secret is missing',
+                'success' => false,
+                'message' => 'Gateway secret is missing',
                 'error_code' => 'GWSIG-08',
             ], 500);
         }
 
-        $userId  = $request->header($headers['user_id']   ?? 'X-User-Id', '');
-        $orgId   = $request->header($headers['org_id']    ?? 'X-Org-Id', '');
-        $scopes  = $request->header($headers['scopes']    ?? 'X-Scopes', '');
-        $tokenId = $request->header($headers['token_id']  ?? 'X-Token-Id', '');
-        $ts      = $request->header($headers['timestamp'] ?? 'X-Timestamp', '');
-        $sig     = $request->header($headers['signature'] ?? 'X-Signature', '');
+        $userId = $request->header($headers['user_id'] ?? 'X-User-Id', '');
+        $orgId = $request->header($headers['org_id'] ?? 'X-Org-Id', '');
+        $scopes = $request->header($headers['scopes'] ?? 'X-Scopes', '');
+        $tokenId = $request->header($headers['token_id'] ?? 'X-Token-Id', '');
+        $ts = $request->header($headers['timestamp'] ?? 'X-Timestamp', '');
+        $sig = $request->header($headers['signature'] ?? 'X-Signature', '');
 
         $bodyShaHeader = $request->header('X-Body-SHA256');
+        $content = $request->getContent();
+        $contentType = strtolower((string) $request->header('Content-Type', ''));
+        $isMultipart = str_starts_with($contentType, 'multipart/form-data');
 
         if ($sig === '') {
             return $this->apiResponse([
-                'success'=>false, 'message'=>'Signature is missing', 'error_code'=>'GWSIG-01'
+                'success' => false, 'message' => 'Signature is missing', 'error_code' => 'GWSIG-01',
             ], 400);
         }
         if ($ts === '') {
             return $this->apiResponse([
-                'success'=>false, 'message'=>'Timestamp is missing', 'error_code'=>'GWSIG-02'
+                'success' => false, 'message' => 'Timestamp is missing', 'error_code' => 'GWSIG-02',
             ], 400);
         }
         if (!ctype_digit((string) $ts)) {
             return $this->apiResponse([
-                'success'=>false, 'message'=>'Timestamp format is invalid', 'error_code'=>'GWSIG-02A'
+                'success' => false, 'message' => 'Timestamp format is invalid', 'error_code' => 'GWSIG-02A',
             ], 400);
         }
         if (abs(time() - (int) $ts) > $skew) {
             return $this->apiResponse([
-                'success'=>false, 'message'=>'Signature has expired', 'error_code'=>'GWSIG-03'
+                'success' => false, 'message' => 'Signature has expired', 'error_code' => 'GWSIG-03',
             ], 401);
         }
 
+        if ($bodyShaHeader === null && !$isMultipart && $content !== '') {
+            return $this->apiResponse([
+                'success' => false, 'message' => 'Body hash header is missing', 'error_code' => 'GWSIG-07',
+            ], 400);
+        }
+
         if ($bodyShaHeader !== null) {
-            $calc = hash('sha256', (string) $request->getContent());
+            $calc = hash('sha256', $content);
             if (!hash_equals($calc, $bodyShaHeader)) {
                 return $this->apiResponse([
-                    'success'=>false, 'message'=>'Body hash mismatch', 'error_code'=>'GWSIG-07'
+                    'success' => false, 'message' => 'Body hash mismatch', 'error_code' => 'GWSIG-07',
                 ], 400);
             }
         }
 
         $parts = [
-            'user_id'   => $userId ?? null,
-            'org_id'    => $orgId ?? null,
-            'scopes'    => $scopes ?? null,
-            'token_id'  => $tokenId ?? null,
+            'user_id' => $userId,
+            'org_id' => $orgId,
+            'scopes' => $scopes,
+            'token_id' => $tokenId,
             'timestamp' => $ts,
-            'method'    => $request->getMethod(),
-            'path'      => $request->path(),
+            'method' => $request->getMethod(),
+            'path' => $request->path(),
         ];
         if ($bodyShaHeader !== null) {
             $parts['body_sha256'] = $bodyShaHeader;
         }
 
-        $payload  = GatewaySigner::canonical($parts);
+        $payload = GatewaySigner::canonical($parts);
         $expected = GatewaySigner::sign($payload, $secret);
 
         if (!hash_equals($expected, $sig)) {
             $response = [
-                'success'    => false,
-                'message'    => 'Signature is invalid',
+                'success' => false,
+                'message' => 'Signature is invalid',
                 'error_code' => 'GWSIG-04',
             ];
-            if (config('app.debug')) {
+            if (config('app.debug') && !app()->environment('production')) {
                 $response['debug'] = [
-                    'method'  => $request->getMethod(),
-                    'path'    => $request->path(),
+                    'method' => $request->getMethod(),
+                    'path' => $request->path(),
                     'payload' => $payload,
                 ];
             }
@@ -97,10 +106,10 @@ class VerifyGatewaySignature
         }
 
         $request->attributes->add([
-            'ctx_user_id'   => $userId,
-            'ctx_org_id'    => $orgId,
-            'ctx_scopes'    => $scopes,
-            'ctx_token_id'  => $tokenId,
+            'ctx_user_id' => $userId,
+            'ctx_org_id' => $orgId,
+            'ctx_scopes' => $scopes,
+            'ctx_token_id' => $tokenId,
         ]);
 
         return $next($request);
