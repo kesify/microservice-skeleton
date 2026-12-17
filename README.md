@@ -133,14 +133,25 @@ checklist are in [`AGENTS.md`](AGENTS.md).
 
 ## Tests
 
-There is no automated test suite in this package yet. For local verification run:
+The package test suite is written with [Pest](https://pestphp.com) and uses
+`orchestra/testbench` with in-memory SQLite connections (`main` and `organization`), fake
+storage and mocked facades. No real HTTP, database or Redis access is required.
+
+```bash
+composer install
+./vendor/bin/pest --colors=always
+```
+
+The same command runs in CI (`.github/workflows/pr-checks.yml`). Additional static checks:
 
 ```bash
 find src -name '*.php' -print0 | xargs -0 -n1 php -l
 composer validate --no-check-publish
 ```
 
-See `AGENTS.md` section 7 for a runtime smoke test snippet.
+Tests cover the signer/token helpers, services (organization, file storage, number ranges,
+keys), gateway middleware (signature verification and organization resolution), the install
+controller/job, models/enums and the service provider registration.
 
 ---
 

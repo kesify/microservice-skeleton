@@ -85,7 +85,7 @@ jobs:
           BASE_REF: ${{ github.base_ref || 'master' }}
 
   tests:
-    name: Tests (package smoke tests)
+    name: Tests (Pest)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -97,17 +97,5 @@ jobs:
           tools: composer
       - name: Install dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
-      - name: Run smoke tests
-        run: |
-          php -r '
-            require "vendor/autoload.php";
-            $k = new Kesify\MicroserviceSkeleton\Services\KeyService;
-            assert(strlen($k->generateName(16)) === 16);
-            assert(ctype_digit($k->createAlphanumericCode(6)));
-            assert(Kesify\MicroserviceSkeleton\Support\GatewaySigner::canonical(["b" => 2, "a" => 1]) === "a=1\nb=2");
-            $org = Kesify\MicroserviceSkeleton\Models\Organization::fromMeta(["id" => "o1", "name" => "N", "database" => "db"]);
-            assert($org->database === "db");
-            $job = new Kesify\MicroserviceSkeleton\Jobs\RunMicroserviceInstallMigrations("org-1");
-            assert($job->uniqueId() === "microservice-install:org-1");
-            echo "smoke ok\n";
-          '
+      - name: Run tests (Pest)
+        run: ./vendor/bin/pest --colors=always
